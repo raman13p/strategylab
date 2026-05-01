@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createMiddlewareClient } from "@/lib/supabase/middleware";
+import { createServerClient } from "@supabase/ssr";
+import type { Database } from "@/lib/types/database";
 
 const PUBLIC_ROUTES = ["/sign-in", "/auth/callback", "/api/health"];
 
@@ -8,6 +10,21 @@ const ROLE_HOME: Record<string, string> = {
   instructor: "/instructor",
   student: "/student",
 };
+
+async function getProfileRole(userId: string): Promise<string | null> {
+  // Service role client — bypasses RLS, Edge-safe via @supabase/ssr
+  const admin = createServerClient<Database>(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { cookies: { getAll: () => [], setAll: () => {} } }
+  );
+  const { data } = await admin
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .single();
+  return data?.role ?? null;
+}
 
 export async function middleware(request: NextRequest) {
   const response = NextResponse.next({ request });
@@ -24,12 +41,8 @@ export async function middleware(request: NextRequest) {
   if (PUBLIC_ROUTES.some((r) => pathname.startsWith(r))) {
     // Authenticated user hitting /sign-in → redirect to their dashboard
     if (user && pathname === "/sign-in") {
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
-      const home = profile?.role ? (ROLE_HOME[profile.role] ?? "/sign-in") : "/sign-in";
+      const role = await getProfileRole(user.id);
+      const home = role ? (ROLE_HOME[role] ?? "/sign-in") : "/sign-in";
       return NextResponse.redirect(new URL(home, request.url));
     }
     return response;
@@ -40,20 +53,14 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL("/sign-in", request.url));
   }
 
-  // Fetch role for route-group guard
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
+  // Fetch role for route-group guard (service role bypasses RLS for reliability)
+  const role = await getProfileRole(user.id);
 
-  if (!profile) {
+  if (!role) {
     // Auth user with no profile row — sign out and redirect
     await supabase.auth.signOut();
     return NextResponse.redirect(new URL("/sign-in", request.url));
   }
-
-  const role = profile.role as string;
 
   if (pathname.startsWith("/admin") && role !== "admin") {
     return NextResponse.redirect(
