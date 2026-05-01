@@ -132,6 +132,35 @@ export async function startSession(sessionId: string) {
     .eq("id", sessionId);
 }
 
+export async function enrollStudents(classId: string, emails: string[]): Promise<{ email: string; ok: boolean; message: string }[]> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect("/sign-in");
+
+  const svc = getServiceClient();
+
+  // Verify instructor owns this class
+  const { data: cls } = await svc.from("classes").select("id").eq("id", classId).eq("instructor_id", user.id).single();
+  if (!cls) throw new Error("Class not found");
+
+  const results: { email: string; ok: boolean; message: string }[] = [];
+
+  for (const email of emails) {
+    const { data: profile } = await svc.from("profiles").select("id, role").eq("email", email).single();
+    if (!profile) { results.push({ email, ok: false, message: "No account found" }); continue; }
+    if (profile.role !== "student") { results.push({ email, ok: false, message: "Not a student account" }); continue; }
+
+    const { error } = await svc.from("enrollments").insert({ class_id: classId, user_id: profile.id }).select().single();
+    if (error) {
+      results.push({ email, ok: false, message: error.code === "23505" ? "Already enrolled" : error.message });
+    } else {
+      results.push({ email, ok: true, message: "Enrolled" });
+    }
+  }
+
+  return results;
+}
+
 export async function createClass(formData: FormData) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();

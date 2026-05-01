@@ -1,6 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { notFound, redirect } from "next/navigation";
 import { SessionMonitor } from "./session-monitor";
+import { EnrollmentPanel } from "./enrollment-panel";
 import type { PayoffMatrix } from "@/lib/scoring/practice";
 
 interface Props { params: Promise<{ id: string }> }
@@ -18,6 +20,18 @@ export default async function InstructorSessionPage({ params }: Props) {
     .single();
 
   if (!session || session.created_by !== user.id) notFound();
+
+  // Fetch enrolled students for this class (service role — bypasses RLS)
+  const admin = createAdminClient();
+  const { data: enrollments } = await admin
+    .from("enrollments")
+    .select("user_id, profiles(email, full_name)")
+    .eq("class_id", session.class_id);
+
+  const enrolledStudents = (enrollments ?? []).map((e) => ({
+    email: (e.profiles as { email: string; full_name: string | null } | null)?.email ?? "",
+    full_name: (e.profiles as { email: string; full_name: string | null } | null)?.full_name ?? null,
+  }));
 
   // Fetch groups with participants and current round info
   const { data: groups } = await supabase
@@ -76,6 +90,10 @@ export default async function InstructorSessionPage({ params }: Props) {
         </p>
         <h1 className="font-display text-heading text-text-primary">{session.title}</h1>
       </div>
+
+      {(session.status === "draft" || session.status === "lobby") && (
+        <EnrollmentPanel classId={session.class_id} enrolled={enrolledStudents} />
+      )}
 
       <SessionMonitor
         sessionId={id}

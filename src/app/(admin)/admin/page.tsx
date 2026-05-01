@@ -38,22 +38,37 @@ export default function AdminDashboard() {
         ))}
       </div>
 
-      {process.env.ENABLE_DEV_TOOLS === "true" && (
-        <div
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <a
+          href="/admin/people"
           style={{ borderWidth: "0.5px" }}
-          className="border border-border-subtle rounded-md p-5 bg-surface-alt"
+          className="block border border-border-default rounded-md p-5 bg-surface hover:bg-surface-alt transition-colors"
         >
-          <p className="text-[length:var(--font-size-body-sm)] text-text-secondary mb-3">
-            Developer tools
+          <p className="text-[length:var(--font-size-label)] text-text-secondary uppercase tracking-widest mb-1">
+            Manage
           </p>
+          <p className="text-[length:var(--font-size-body)] text-text-primary font-medium">People</p>
+          <p className="text-[length:var(--font-size-body-sm)] text-text-tertiary mt-1">
+            Add, remove, and change roles for students, instructors, and admins.
+          </p>
+        </a>
+
+        {process.env.ENABLE_DEV_TOOLS === "true" && (
           <a
             href="/admin/dev-tools"
-            className="text-[length:var(--font-size-body)] text-brand-accent hover:underline"
+            style={{ borderWidth: "0.5px" }}
+            className="block border border-border-subtle rounded-md p-5 bg-surface-alt hover:bg-surface transition-colors"
           >
-            Open quick-add tool
+            <p className="text-[length:var(--font-size-label)] text-text-secondary uppercase tracking-widest mb-1">
+              Developer
+            </p>
+            <p className="text-[length:var(--font-size-body)] text-text-primary font-medium">Dev tools</p>
+            <p className="text-[length:var(--font-size-body-sm)] text-text-tertiary mt-1">
+              Quick-add tool for test accounts.
+            </p>
           </a>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
