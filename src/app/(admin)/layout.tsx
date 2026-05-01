@@ -1,0 +1,36 @@
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { NavHeader } from "@/components/layout/nav-header";
+
+export default async function AdminLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) redirect("/sign-in");
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role, full_name, email")
+    .eq("id", user.id)
+    .single();
+
+  if (profile?.role !== "admin") redirect("/sign-in");
+
+  return (
+    <div className="min-h-screen bg-canvas">
+      <NavHeader
+        userName={profile.full_name ?? user.email ?? "Admin"}
+        role="admin"
+      />
+      <main className="max-w-[var(--width-wide)] mx-auto px-8 py-12">
+        {children}
+      </main>
+    </div>
+  );
+}
