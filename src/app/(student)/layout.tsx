@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { NavHeader } from "@/components/layout/nav-header";
 
 export default async function StudentLayout({
@@ -14,7 +15,7 @@ export default async function StudentLayout({
 
   if (!user) redirect("/sign-in");
 
-  const { data: profile } = await supabase
+  const { data: profile } = await createAdminClient()
     .from("profiles")
     .select("role, full_name, email")
     .eq("id", user.id)
@@ -28,7 +29,7 @@ export default async function StudentLayout({
         userName={profile.full_name ?? user.email ?? "Student"}
         role="student"
       />
-      <main className="max-w-[var(--width-wide)] mx-auto px-8 py-12">
+      <main className="max-w-(--width-wide) mx-auto px-8 py-12">
         {children}
       </main>
     </div>
