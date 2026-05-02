@@ -3,7 +3,7 @@ import { createMiddlewareClient } from "@/lib/supabase/middleware";
 import { createServerClient } from "@supabase/ssr";
 import type { Database } from "@/lib/types/database";
 
-const PUBLIC_ROUTES = ["/sign-in", "/auth/callback", "/auth/dev-link", "/api/health"];
+const PUBLIC_ROUTES = ["/sign-in", "/auth/callback", "/auth/dev-link", "/api/health", "/api/auth/send-email"];
 
 const ROLE_HOME: Record<string, string> = {
   admin: "/admin",
