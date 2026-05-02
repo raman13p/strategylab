@@ -29,9 +29,7 @@ export function SignInForm() {
 
     if (error) {
       setStatus("error");
-      setErrorMessage(
-        "We couldn't send a link to that address. Check the email and try again."
-      );
+      setErrorMessage(error.message || "Unknown error");
     } else {
       setStatus("sent");
     }
