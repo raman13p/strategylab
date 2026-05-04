@@ -2,7 +2,7 @@
 
 import { useState, useTransition, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { changeRole, removeUser, addPerson, getSignInLinkForUser } from "./actions";
+import { changeRole, removeUser, addPerson, resetPassword } from "./actions";
 import type { Database } from "@/lib/types/database";
 
 type UserRole = Database["public"]["Enums"]["user_role"];
@@ -35,28 +35,40 @@ function copyToClipboard(text: string) {
   navigator.clipboard.writeText(text).catch(() => {});
 }
 
+function PasswordBadge({ password }: { password: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="inline-flex items-center gap-2">
+      <code className="bg-surface-alt px-2 py-0.5 rounded text-(length:--font-size-body-sm) tracking-wider" style={{ fontFamily: "var(--font-mono)" }}>
+        {password}
+      </code>
+      <button
+        onClick={() => { copyToClipboard(password); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
+        className="text-(length:--font-size-label) text-text-tertiary hover:text-text-primary transition-colors shrink-0"
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </span>
+  );
+}
+
 export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
   const router = useRouter();
   const [people, setPeople] = useState<Person[]>(initialPeople);
-
-  // Sync state when server re-renders with fresh data (e.g. after router.refresh())
   useEffect(() => { setPeople(initialPeople); }, [initialPeople]);
+
   const [tab, setTab] = useState<Tab>("all");
   const [pendingRole, setPendingRole] = useState<Record<string, boolean>>({});
   const [pendingRemove, setPendingRemove] = useState<Record<string, boolean>>({});
   const [removeConfirm, setRemoveConfirm] = useState<string | null>(null);
+  const [resetResult, setResetResult] = useState<Record<string, string>>({});
+  const [pendingReset, setPendingReset] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
 
-  // Add person form
   const [addEmail, setAddEmail] = useState("");
   const [addRole, setAddRole] = useState<UserRole>("student");
-  const [addResult, setAddResult] = useState<{ ok: boolean; message: string; signInLink?: string } | null>(null);
+  const [addResult, setAddResult] = useState<{ ok: boolean; message: string; tempPassword?: string } | null>(null);
   const [addPending, startAddTransition] = useTransition();
-
-  // Link generation
-  const [linkEmail, setLinkEmail] = useState("");
-  const [linkResult, setLinkResult] = useState<{ ok: boolean; signInLink?: string; message: string } | null>(null);
-  const [linkPending, startLinkTransition] = useTransition();
 
   function showToast(msg: string) {
     setToast(msg);
@@ -70,7 +82,7 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
     setPendingRole((prev) => ({ ...prev, [person.id]: true }));
     const res = await changeRole(person.id, newRole);
     if (res.ok) {
-      setPeople((prev) => prev.map((p) => (p.id === person.id ? { ...p, role: newRole } : p)));
+      setPeople((prev) => prev.map((p) => p.id === person.id ? { ...p, role: newRole } : p));
       showToast(`Role updated for ${person.email}`);
     } else {
       showToast(`Error: ${res.message}`);
@@ -79,10 +91,7 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
   }
 
   async function handleRemove(id: string) {
-    if (removeConfirm !== id) {
-      setRemoveConfirm(id);
-      return;
-    }
+    if (removeConfirm !== id) { setRemoveConfirm(id); return; }
     setRemoveConfirm(null);
     setPendingRemove((prev) => ({ ...prev, [id]: true }));
     const res = await removeUser(id);
@@ -95,6 +104,18 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
     setPendingRemove((prev) => ({ ...prev, [id]: false }));
   }
 
+  async function handleResetPassword(person: Person) {
+    setPendingReset((prev) => ({ ...prev, [person.id]: true }));
+    setResetResult((prev) => { const n = { ...prev }; delete n[person.id]; return n; });
+    const res = await resetPassword(person.id);
+    if (res.ok && res.tempPassword) {
+      setResetResult((prev) => ({ ...prev, [person.id]: res.tempPassword! }));
+    } else {
+      showToast(`Reset failed: ${res.message}`);
+    }
+    setPendingReset((prev) => ({ ...prev, [person.id]: false }));
+  }
+
   function handleAddSubmit(e: React.FormEvent) {
     e.preventDefault();
     const email = addEmail.trim().toLowerCase();
@@ -103,21 +124,7 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
     startAddTransition(async () => {
       const res = await addPerson(email, addRole);
       setAddResult(res);
-      if (res.ok) {
-        setAddEmail("");
-        router.refresh();
-      }
-    });
-  }
-
-  function handleLinkSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const email = linkEmail.trim().toLowerCase();
-    if (!email) return;
-    setLinkResult(null);
-    startLinkTransition(async () => {
-      const res = await getSignInLinkForUser(email);
-      setLinkResult(res);
+      if (res.ok) { setAddEmail(""); router.refresh(); }
     });
   }
 
@@ -130,9 +137,8 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
 
   return (
     <div className="space-y-8">
-      {/* Toast */}
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 rounded-md bg-surface border border-border-default px-4 py-2 text-(length:--font-size-body-sm) text-text-primary shadow-md">
+        <div className="fixed bottom-4 right-4 z-50 rounded-md bg-surface border border-border-default px-4 py-2 text-(length:--font-size-body-sm) shadow-md">
           {toast}
         </div>
       )}
@@ -160,22 +166,17 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
         <table className="w-full text-(length:--font-size-body-sm)">
           <thead>
             <tr className="bg-surface-alt border-b border-border-subtle">
-              <th className="text-left px-4 py-2.5 text-(length:--font-size-label) text-text-secondary uppercase tracking-widest font-medium">
-                User
-              </th>
-              <th className="text-left px-4 py-2.5 text-(length:--font-size-label) text-text-secondary uppercase tracking-widest font-medium w-36">
-                Role
-              </th>
-              <th className="text-left px-4 py-2.5 text-(length:--font-size-label) text-text-secondary uppercase tracking-widest font-medium w-32">
-                Added
-              </th>
+              <th className="text-left px-4 py-2.5 text-(length:--font-size-label) text-text-secondary uppercase tracking-widest font-medium">User</th>
+              <th className="text-left px-4 py-2.5 text-(length:--font-size-label) text-text-secondary uppercase tracking-widest font-medium w-36">Role</th>
+              <th className="text-left px-4 py-2.5 text-(length:--font-size-label) text-text-secondary uppercase tracking-widest font-medium w-28">Added</th>
+              <th className="px-4 py-2.5 text-(length:--font-size-label) text-text-secondary uppercase tracking-widest font-medium text-right w-48">Password</th>
               <th className="w-24 px-4 py-2.5" />
             </tr>
           </thead>
           <tbody className="divide-y divide-border-subtle">
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-text-tertiary">
+                <td colSpan={5} className="px-4 py-8 text-center text-text-tertiary">
                   No users in this group.
                 </td>
               </tr>
@@ -183,9 +184,7 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
             {filtered.map((person) => (
               <tr key={person.id} className="bg-surface hover:bg-surface-alt transition-colors">
                 <td className="px-4 py-3">
-                  <p className="text-text-primary" style={{ fontFamily: "var(--font-mono)" }}>
-                    {person.email}
-                  </p>
+                  <p className="text-text-primary" style={{ fontFamily: "var(--font-mono)" }}>{person.email}</p>
                   {person.full_name && (
                     <p className="text-text-tertiary text-(length:--font-size-label) mt-0.5">{person.full_name}</p>
                   )}
@@ -197,43 +196,33 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
                     onChange={(e) => handleRoleChange(person, e.target.value as UserRole)}
                     className={`rounded border border-border-default bg-canvas px-2 py-0.5 text-(length:--font-size-body-sm) focus:outline-none focus:ring-1 focus:ring-accent ${ROLE_COLOR[person.role]} disabled:opacity-50`}
                   >
-                    {ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {ROLE_LABEL[r]}
-                      </option>
-                    ))}
+                    {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                   </select>
                 </td>
                 <td className="px-4 py-3 text-text-tertiary tabular-nums">
-                  {new Date(person.created_at).toLocaleDateString("en-GB", {
-                    day: "2-digit",
-                    month: "short",
-                    year: "numeric",
-                  })}
+                  {new Date(person.created_at).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  {resetResult[person.id] ? (
+                    <PasswordBadge password={resetResult[person.id]} />
+                  ) : (
+                    <button
+                      onClick={() => handleResetPassword(person)}
+                      disabled={pendingReset[person.id]}
+                      className="text-(length:--font-size-body-sm) text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
+                    >
+                      {pendingReset[person.id] ? "Resetting…" : "Reset password"}
+                    </button>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-right">
                   {removeConfirm === person.id ? (
-                    <span className="inline-flex gap-2 items-center">
-                      <button
-                        onClick={() => handleRemove(person.id)}
-                        disabled={pendingRemove[person.id]}
-                        className="text-(length:--font-size-body-sm) text-[#8b2d2d] dark:text-[#c46b6b] hover:underline disabled:opacity-50"
-                      >
-                        Confirm
-                      </button>
-                      <button
-                        onClick={() => setRemoveConfirm(null)}
-                        className="text-(length:--font-size-body-sm) text-text-tertiary hover:text-text-secondary"
-                      >
-                        Cancel
-                      </button>
+                    <span className="inline-flex gap-2">
+                      <button onClick={() => handleRemove(person.id)} disabled={pendingRemove[person.id]} className="text-(length:--font-size-body-sm) text-[#8b2d2d] dark:text-[#c46b6b] hover:underline disabled:opacity-50">Confirm</button>
+                      <button onClick={() => setRemoveConfirm(null)} className="text-(length:--font-size-body-sm) text-text-tertiary hover:text-text-secondary">Cancel</button>
                     </span>
                   ) : (
-                    <button
-                      onClick={() => handleRemove(person.id)}
-                      disabled={pendingRemove[person.id]}
-                      className="text-(length:--font-size-body-sm) text-text-tertiary hover:text-[#8b2d2d] dark:hover:text-[#c46b6b] transition-colors disabled:opacity-50"
-                    >
+                    <button onClick={() => handleRemove(person.id)} disabled={pendingRemove[person.id]} className="text-(length:--font-size-body-sm) text-text-tertiary hover:text-[#8b2d2d] dark:hover:text-[#c46b6b] transition-colors disabled:opacity-50">
                       Remove
                     </button>
                   )}
@@ -245,114 +234,48 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
       </div>
 
       {/* Add person */}
-      <div className="grid md:grid-cols-2 gap-6">
-        <div className="rounded-md border border-border-default bg-surface p-5 space-y-4">
-          <p className="text-(length:--font-size-label) font-medium uppercase tracking-widest text-text-secondary">
-            Add person
-          </p>
-          <form onSubmit={handleAddSubmit} className="space-y-3">
-            <input
-              type="email"
-              value={addEmail}
-              onChange={(e) => setAddEmail(e.target.value)}
-              placeholder="email@university.edu"
-              className="w-full rounded-md border border-border-default bg-canvas px-3 py-2 text-(length:--font-size-body-sm) text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
-              style={{ fontFamily: "var(--font-mono)" }}
-            />
-            <div className="flex gap-2 items-center">
-              <select
-                value={addRole}
-                onChange={(e) => setAddRole(e.target.value as UserRole)}
-                className="rounded-md border border-border-default bg-canvas px-3 py-2 text-(length:--font-size-body-sm) text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
-              >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABEL[r]}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                disabled={addPending || !addEmail.trim()}
-                className="rounded-md bg-accent px-4 py-2 text-(length:--font-size-body-sm) font-medium text-accent-text hover:opacity-90 transition-opacity disabled:opacity-50"
-              >
-                {addPending ? "Adding…" : "Add"}
-              </button>
-            </div>
-          </form>
-
-          {addResult && (
-            <div className="space-y-1">
-              <p className={`text-(length:--font-size-body-sm) ${addResult.ok ? "text-[#2d6a4f] dark:text-[#52b788]" : "text-[#8b2d2d] dark:text-[#c46b6b]"}`}>
-                {addResult.ok ? "✓" : "✗"} {addResult.message}
-              </p>
-              {addResult.signInLink && (
-                <div className="flex gap-2 items-start">
-                  <input
-                    readOnly
-                    value={addResult.signInLink}
-                    className="flex-1 min-w-0 rounded border border-border-default bg-canvas px-2 py-1 text-(length:--font-size-label) text-text-tertiary truncate"
-                    style={{ fontFamily: "var(--font-mono)" }}
-                  />
-                  <button
-                    onClick={() => copyToClipboard(addResult.signInLink!)}
-                    className="rounded border border-border-default bg-canvas px-2 py-1 text-(length:--font-size-label) text-text-secondary hover:text-text-primary transition-colors shrink-0"
-                  >
-                    Copy
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Get sign-in link */}
-        <div className="rounded-md border border-border-default bg-surface p-5 space-y-4">
-          <p className="text-(length:--font-size-label) font-medium uppercase tracking-widest text-text-secondary">
-            Get sign-in link
-          </p>
-          <form onSubmit={handleLinkSubmit} className="space-y-3">
-            <input
-              type="email"
-              value={linkEmail}
-              onChange={(e) => setLinkEmail(e.target.value)}
-              placeholder="existing@university.edu"
-              className="w-full rounded-md border border-border-default bg-canvas px-3 py-2 text-(length:--font-size-body-sm) text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
-              style={{ fontFamily: "var(--font-mono)" }}
-            />
+      <div className="rounded-md border border-border-default bg-surface p-5 space-y-4 max-w-md">
+        <p className="text-(length:--font-size-label) font-medium uppercase tracking-widest text-text-secondary">Add person</p>
+        <form onSubmit={handleAddSubmit} className="space-y-3">
+          <input
+            type="email"
+            value={addEmail}
+            onChange={(e) => setAddEmail(e.target.value)}
+            placeholder="email@university.edu"
+            className="w-full rounded-md border border-border-default bg-canvas px-3 py-2 text-(length:--font-size-body-sm) text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
+            style={{ fontFamily: "var(--font-mono)" }}
+          />
+          <div className="flex gap-2 items-center">
+            <select
+              value={addRole}
+              onChange={(e) => setAddRole(e.target.value as UserRole)}
+              className="rounded-md border border-border-default bg-canvas px-3 py-2 text-(length:--font-size-body-sm) text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+            </select>
             <button
               type="submit"
-              disabled={linkPending || !linkEmail.trim()}
+              disabled={addPending || !addEmail.trim()}
               className="rounded-md bg-accent px-4 py-2 text-(length:--font-size-body-sm) font-medium text-accent-text hover:opacity-90 transition-opacity disabled:opacity-50"
             >
-              {linkPending ? "Generating…" : "Generate link"}
+              {addPending ? "Adding…" : "Add"}
             </button>
-          </form>
+          </div>
+        </form>
 
-          {linkResult && (
-            <div className="space-y-1">
-              <p className={`text-(length:--font-size-body-sm) ${linkResult.ok ? "text-[#2d6a4f] dark:text-[#52b788]" : "text-[#8b2d2d] dark:text-[#c46b6b]"}`}>
-                {linkResult.ok ? "✓" : "✗"} {linkResult.message}
-              </p>
-              {linkResult.signInLink && (
-                <div className="flex gap-2 items-start">
-                  <input
-                    readOnly
-                    value={linkResult.signInLink}
-                    className="flex-1 min-w-0 rounded border border-border-default bg-canvas px-2 py-1 text-(length:--font-size-label) text-text-tertiary truncate"
-                    style={{ fontFamily: "var(--font-mono)" }}
-                  />
-                  <button
-                    onClick={() => copyToClipboard(linkResult.signInLink!)}
-                    className="rounded border border-border-default bg-canvas px-2 py-1 text-(length:--font-size-label) text-text-secondary hover:text-text-primary transition-colors shrink-0"
-                  >
-                    Copy
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        {addResult && (
+          <div className="space-y-2">
+            <p className={`text-(length:--font-size-body-sm) ${addResult.ok ? "text-[#2d6a4f] dark:text-[#52b788]" : "text-[#8b2d2d] dark:text-[#c46b6b]"}`}>
+              {addResult.ok ? "✓" : "✗"} {addResult.message}
+            </p>
+            {addResult.tempPassword && (
+              <div className="flex items-center gap-2">
+                <span className="text-(length:--font-size-body-sm) text-text-secondary">Temp password:</span>
+                <PasswordBadge password={addResult.tempPassword} />
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

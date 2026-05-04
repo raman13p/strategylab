@@ -2,6 +2,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { notFound } from "next/navigation";
+import { randomBytes } from "crypto";
 import type { Database } from "@/lib/types/database";
 
 type UserRole = Database["public"]["Enums"]["user_role"];
@@ -15,7 +16,7 @@ export interface AddUserResult {
   email: string;
   ok: boolean;
   message: string;
-  signInLink?: string;
+  tempPassword?: string;
 }
 
 function adminClient() {
@@ -30,92 +31,56 @@ function gate() {
   if (process.env.ENABLE_DEV_TOOLS !== "true") notFound();
 }
 
-export async function addUsers({
-  emails,
-  role,
-}: AddUsersArgs): Promise<AddUserResult[]> {
+// Unambiguous chars only (no 0/O/I/l/1)
+const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+
+function generatePassword(): string {
+  const bytes = randomBytes(12);
+  return Array.from(bytes, (b) => CHARS[b % CHARS.length]).join("");
+}
+
+export async function addUsers({ emails, role }: AddUsersArgs): Promise<AddUserResult[]> {
   gate();
   const supabase = adminClient();
   const results: AddUserResult[] = [];
 
   for (const email of emails) {
-    try {
-      const { data: authData, error: authError } =
-        await supabase.auth.admin.createUser({
-          email,
-          email_confirm: true,
-        });
+    const tempPassword = generatePassword();
 
-      if (authError || !authData.user) {
-        results.push({
-          email,
-          ok: false,
-          message: authError?.message ?? "Unknown error creating auth user",
-        });
-        continue;
-      }
+    const { data: authData, error: authError } = await supabase.auth.admin.createUser({
+      email,
+      password: tempPassword,
+      email_confirm: true,
+    });
 
-      const { error: profileError } = await supabase
-        .from("profiles")
-        .insert({ id: authData.user.id, email, role, full_name: null });
-
-      if (profileError) {
-        await supabase.auth.admin.deleteUser(authData.user.id);
-        results.push({
-          email,
-          ok: false,
-          message: `Profile creation failed: ${profileError.message}`,
-        });
-        continue;
-      }
-
-      // Generate a sign-in link immediately so the admin can hand it to the user
-      // without needing email delivery
-      const { data: linkData } = await supabase.auth.admin.generateLink({
-        type: "magiclink",
-        email,
-        options: {
-          redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3001"}/auth/dev-link`,
-        },
-      });
-
-      results.push({
-        email,
-        ok: true,
-        message: "Created",
-        signInLink: linkData?.properties?.action_link,
-      });
-    } catch (err) {
-      results.push({
-        email,
-        ok: false,
-        message: err instanceof Error ? err.message : "Unexpected error",
-      });
+    if (authError || !authData.user) {
+      results.push({ email, ok: false, message: authError?.message ?? "Failed to create auth user" });
+      continue;
     }
+
+    const { error: profileError } = await supabase
+      .from("profiles")
+      .insert({ id: authData.user.id, email, role, full_name: null });
+
+    if (profileError) {
+      await supabase.auth.admin.deleteUser(authData.user.id);
+      results.push({ email, ok: false, message: `Profile creation failed: ${profileError.message}` });
+      continue;
+    }
+
+    results.push({ email, ok: true, message: "Created", tempPassword });
   }
 
   return results;
 }
 
-export async function getSignInLink(email: string): Promise<AddUserResult> {
+export async function resetPassword(userId: string): Promise<{ ok: boolean; message: string; tempPassword?: string }> {
   gate();
   const supabase = adminClient();
+  const tempPassword = generatePassword();
 
-  const { data, error } = await supabase.auth.admin.generateLink({
-    type: "magiclink",
-    email,
-    options: {
-      redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3001"}/auth/dev-link`,
-    },
-  });
+  const { error } = await supabase.auth.admin.updateUserById(userId, { password: tempPassword });
+  if (error) return { ok: false, message: error.message };
 
-  if (error || !data?.properties?.action_link) {
-    return {
-      email,
-      ok: false,
-      message: error?.message ?? "Could not generate link — check the email exists",
-    };
-  }
-
-  return { email, ok: true, message: "Link generated", signInLink: data.properties.action_link };
+  return { ok: true, message: "Password reset", tempPassword };
 }
