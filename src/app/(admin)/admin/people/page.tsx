@@ -1,13 +1,17 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
 import { PeopleClient } from "./people-client";
 
 export default async function PeoplePage() {
-  const admin = createAdminClient();
+  const [admin, supabase] = await Promise.all([
+    Promise.resolve(createAdminClient()),
+    createClient(),
+  ]);
 
-  const { data: people } = await admin
-    .from("profiles")
-    .select("id, email, full_name, role, created_at")
-    .order("created_at", { ascending: false });
+  const [{ data: people }, { data: { user } }] = await Promise.all([
+    admin.from("profiles").select("id, email, full_name, role, created_at").order("created_at", { ascending: false }),
+    supabase.auth.getUser(),
+  ]);
 
   return (
     <div className="page-enter space-y-8">
@@ -19,7 +23,7 @@ export default async function PeoplePage() {
         </p>
       </div>
 
-      <PeopleClient initialPeople={people ?? []} />
+      <PeopleClient initialPeople={people ?? []} currentUserId={user?.id ?? ""} />
     </div>
   );
 }

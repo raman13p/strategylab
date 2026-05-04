@@ -52,7 +52,7 @@ function PasswordBadge({ password }: { password: string }) {
   );
 }
 
-export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
+export function PeopleClient({ initialPeople, currentUserId }: { initialPeople: Person[]; currentUserId: string }) {
   const router = useRouter();
   const [people, setPeople] = useState<Person[]>(initialPeople);
   useEffect(() => { setPeople(initialPeople); }, [initialPeople]);
@@ -203,7 +203,9 @@ export function PeopleClient({ initialPeople }: { initialPeople: Person[] }) {
                   {new Date(person.created_at).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  {resetResult[person.id] ? (
+                  {person.id === currentUserId ? (
+                    <span className="text-(length:--font-size-label) text-text-tertiary">you</span>
+                  ) : resetResult[person.id] ? (
                     <PasswordBadge password={resetResult[person.id]} />
                   ) : (
                     <button
