@@ -31,12 +31,28 @@ function gate() {
   if (process.env.ENABLE_DEV_TOOLS !== "true") notFound();
 }
 
-// Unambiguous chars only (no 0/O/I/l/1)
-const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+const LOWER   = "abcdefghjkmnpqrstuvwxyz";
+const UPPER   = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const DIGITS  = "23456789";
+const SPECIAL = "!@#$%^&*";
+const ALL     = LOWER + UPPER + DIGITS + SPECIAL;
 
 function generatePassword(): string {
-  const bytes = randomBytes(12);
-  return Array.from(bytes, (b) => CHARS[b % CHARS.length]).join("");
+  // Guarantee at least one char from each required group, then fill to 12
+  const bytes = randomBytes(16);
+  const chars = [
+    LOWER[bytes[0] % LOWER.length],
+    UPPER[bytes[1] % UPPER.length],
+    DIGITS[bytes[2] % DIGITS.length],
+    SPECIAL[bytes[3] % SPECIAL.length],
+    ...Array.from(bytes.slice(4, 12), (b) => ALL[b % ALL.length]),
+  ];
+  // Fisher-Yates shuffle
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomBytes(1)[0] % (i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
 }
 
 export async function addUsers({ emails, role }: AddUsersArgs): Promise<AddUserResult[]> {
